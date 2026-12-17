@@ -26,9 +26,11 @@ for (const name of readdirSync(inDir)) {
 const buf = readFileSync(inDir + '/' + inName);
 const n = buf.length;
 
-// Hash table sized from the input length; it doubles past 70% load.
+// Hash table sized from the input length (roughly one slot per 16 input
+// bytes, so typical prose stays under half load and probes stay short);
+// it still doubles past 70% load for many-distinct inputs.
 let cap = 4096;
-while (cap < n / 24) cap <<= 1;
+while (cap < n / 16) cap <<= 1;
 let mask = cap - 1;
 let K1 = new Int32Array(cap);
 let K2 = new Int32Array(cap);
@@ -84,33 +86,20 @@ while (i < n) {
 const distinct = used + longCounts.size;
 
 // The ten highest counts, descending; the last one is the tie threshold.
-const top = [];
+// Manual shifting instead of splice: this runs once per distinct word.
+const top = new Int32Array(10);
+let topLen = 0;
+function offerTop(c) {
+  if (topLen === 10 && c <= top[9]) return;
+  let p = topLen < 10 ? topLen : 9;
+  while (p > 0 && top[p - 1] < c) { top[p] = top[p - 1]; p--; }
+  top[p] = c;
+  if (topLen < 10) topLen++;
+}
 for (let j = 0; j < cap; j++) {
-  if (K1[j] === 0) continue;
-  const c = C[j];
-  if (top.length < 10) {
-    let p = top.length;
-    while (p > 0 && top[p - 1] < c) p--;
-    top.splice(p, 0, c);
-  } else if (c > top[9]) {
-    let p = 9;
-    while (p > 0 && top[p - 1] < c) p--;
-    top.splice(p, 0, c);
-    top.length = 10;
-  }
+  if (K1[j] !== 0) offerTop(C[j]);
 }
-for (const c of longCounts.values()) {
-  if (top.length < 10) {
-    let p = top.length;
-    while (p > 0 && top[p - 1] < c) p--;
-    top.splice(p, 0, c);
-  } else if (c > top[9]) {
-    let p = 9;
-    while (p > 0 && top[p - 1] < c) p--;
-    top.splice(p, 0, c);
-    top.length = 10;
-  }
-}
+for (const c of longCounts.values()) offerTop(c);
 const threshold = distinct > 10 ? top[9] : 0;
 
 function decode(a, b) {
